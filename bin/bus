@@ -13,7 +13,19 @@
 # Resolution order: flags > session.TMUX_PANE > session.default > env
 
 AGENT_BUS_ROOT="${AGENT_BUS_ROOT:-$HOME/.agent-bus}"
-BUS_CODE_ROOT="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+_resolve_script_path() {
+  local source dir
+  source="${BASH_SOURCE[0]}"
+  while [ -L "$source" ]; do
+    dir="$(cd -- "$(dirname "$source")" && pwd)"
+    source="$(readlink "$source")"
+    [[ "$source" = /* ]] || source="$dir/$source"
+  done
+  printf '%s\n' "$source"
+}
+
+BUS_CODE_ROOT="$(cd -- "$(dirname "$(_resolve_script_path)")/.." && pwd)"
 
 _session_file() {
   if [ -n "${TMUX_PANE:-}" ]; then
