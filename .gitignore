@@ -1,0 +1,5 @@
+agents/
+inbox/
+session.*
+proposals/
+*.tmp

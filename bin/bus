@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# bus — agent bus CLI
+# Usage:
+#   bus use <agent_name> [tmux_target] [--channel Z]
+#   bus send <recipient> <message> [--agent X] [--target Y] [--channel Z]
+#   bus read  [--agent X] [--target Y] [--channel Z]
+#   bus register [tmux_target] [--agent X] [--target Y] [--channel Z]
+#   bus nudge <recipient>                # wake recipient without sending a message
+#   bus whoami                           # print current identity and routing info
+#
+# Resolution order: flags > session.TMUX_PANE > session.default > env
+
+AGENT_BUS_ROOT="${AGENT_BUS_ROOT:-$HOME/.agent-bus}"
+
+_session_file() {
+  if [ -n "${TMUX_PANE:-}" ]; then
+    echo "$AGENT_BUS_ROOT/session.${TMUX_PANE#%}"
+  else
+    echo "$AGENT_BUS_ROOT/session.default"
+  fi
+}
+
+_load_session() {
+  local sf
+  sf=$(_session_file)
+  BUS_SESSION_FILE="$sf"
+  [ -f "$sf" ] && . "$sf"
+}
+
+_parse_flags() {
+  _ARGS=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --agent)   BUS_AGENT_NAME="$2";   shift 2 ;;
+      --target)  BUS_TMUX_TARGET="$2";  shift 2 ;;
+      --channel) BUS_CHANNEL="$2";      shift 2 ;;
+      *) _ARGS+=("$1"); shift ;;
+    esac
+  done
+}
+
+_load_context() {
+  _load_session
+  _parse_flags "$@"
+  export BUS_AGENT_NAME BUS_TMUX_TARGET BUS_CHANNEL BUS_INSTANCE_ID BUS_SESSION_FILE
+}
+
+_write_session() {
+  local sf tmp
+  sf=$(_session_file)
+  mkdir -p "$(dirname "$sf")"
+  tmp=$(mktemp "$sf.XXXXXX") || return 1
+  {
+    printf 'BUS_AGENT_NAME=%q\n' "$BUS_AGENT_NAME"
+    printf 'BUS_TMUX_TARGET=%q\n' "$BUS_TMUX_TARGET"
+    printf 'BUS_CHANNEL=%q\n' "$BUS_CHANNEL"
+    [ -n "${BUS_INSTANCE_ID:-}" ] && printf 'BUS_INSTANCE_ID=%q\n' "$BUS_INSTANCE_ID"
+  } > "$tmp" &&
+    mv "$tmp" "$sf"
+}
+
+# shellcheck source=/dev/null
+source "$AGENT_BUS_ROOT/bus.sh"
+
+cmd="${1:-}"; shift || true
+
+case "$cmd" in
+  use)
+    _load_context "$@"
+    session_agent_name="${BUS_AGENT_NAME:-}"
+    session_tmux_target="${BUS_TMUX_TARGET:-}"
+    session_channel="${BUS_CHANNEL:-}"
+    session_instance_id="${BUS_INSTANCE_ID:-}"
+    agent_name="${_ARGS[0]:-${BUS_AGENT_NAME:-}}"
+    tmux_target="${_ARGS[1]:-${BUS_TMUX_TARGET:-}}"
+    channel="${BUS_CHANNEL:-}"
+    [ -n "$agent_name" ] || { echo "usage: bus use <agent_name> [tmux_target] [--channel Z]" >&2; exit 1; }
+    if [ -z "$tmux_target" ] && [ -n "${TMUX_PANE:-}" ]; then
+      tmux_target="$TMUX_PANE"
+    fi
+    canonical_target=$(_bus_canonical_target "$tmux_target") || {
+      echo "unable to resolve tmux target: ${tmux_target:-<current-pane>}" >&2
+      exit 1
+    }
+    BUS_AGENT_NAME="$agent_name"
+    BUS_TMUX_TARGET="$canonical_target"
+    BUS_CHANNEL="$channel"
+    if [ -z "$BUS_CHANNEL" ]; then
+      BUS_CHANNEL=$(_bus_channel)
+    fi
+    if previous_target=$(_bus_canonical_target "$session_tmux_target" 2>/dev/null); then
+      session_tmux_target="$previous_target"
+    fi
+    if [ "$session_agent_name" = "$BUS_AGENT_NAME" ] &&
+      [ "$session_channel" = "$BUS_CHANNEL" ] &&
+      [ "$session_tmux_target" = "$BUS_TMUX_TARGET" ]; then
+      BUS_INSTANCE_ID="$session_instance_id"
+    else
+      unset BUS_INSTANCE_ID
+    fi
+    export BUS_AGENT_NAME BUS_TMUX_TARGET BUS_CHANNEL BUS_INSTANCE_ID BUS_SESSION_FILE
+    bus_register "$BUS_TMUX_TARGET" || exit 1
+    _write_session || exit 1
+    echo "Session set: agent=$BUS_AGENT_NAME target=$BUS_TMUX_TARGET channel=$BUS_CHANNEL ($(basename "$BUS_SESSION_FILE"))"
+    ;;
+  send)
+    _load_context "$@"
+    bus_send "${_ARGS[0]}" "${_ARGS[@]:1}"
+    ;;
+  read)
+    _load_context "$@"
+    bus_read
+    ;;
+  register)
+    _load_context "$@"
+    bus_register "${_ARGS[0]:-}"
+    ;;
+  nudge)
+    _load_context "$@"
+    bus_nudge "${_ARGS[0]:-}"
+    ;;
+  whoami)
+    _load_context "$@"
+    bus_whoami
+    ;;
+  *)
+    echo "Usage: bus <use|send|read|register|nudge|whoami> ..." >&2
+    exit 1
+    ;;
+esac
