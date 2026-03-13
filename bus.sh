@@ -143,6 +143,42 @@ _bus_find_recipient() {
   printf '%s\n' "$match"
 }
 
+_bus_write_message() {
+  local channel from_instance from_name to_instance to_name body message_type reply_to dir ts id tmp
+  channel="$1"
+  from_instance="$2"
+  from_name="$3"
+  to_instance="$4"
+  to_name="$5"
+  body="$6"
+  message_type="$7"
+  reply_to="$8"
+  dir="$AGENT_BUS_ROOT/inbox/$channel/$to_instance"
+  mkdir -p "$dir"
+  ts=$(date -u +%FT%TZ)
+  id="$(printf '%s-%s' "$ts" "$RANDOM" | tr -cd '[:alnum:]-')"
+  tmp=$(mktemp "$dir/.${id}.XXXXXX") || return 1
+  jq -n \
+    --arg id "$id" \
+    --arg ts "$ts" \
+    --arg from "$from_instance" \
+    --arg from_name "$from_name" \
+    --arg to "$to_instance" \
+    --arg to_name "$to_name" \
+    --arg body "$body" \
+    --arg type "$message_type" \
+    --arg reply_to "$reply_to" \
+    '{id:$id,ts:$ts,from:$from,from_name:$from_name,to:$to,to_name:$to_name,body:$body,type:$type,reply_to:(if $reply_to == "" then null else $reply_to end)}' > "$tmp" || {
+      rm -f "$tmp"
+      return 1
+    }
+  mv "$tmp" "$dir/$id.json" || {
+    rm -f "$tmp"
+    return 1
+  }
+  printf '%s\n' "$id"
+}
+
 _bus_wake_target() {
   local target prompt
   target="$1"
@@ -157,12 +193,20 @@ bus_register() {
   local channel raw_target tmux_target instance_id tmp target_file file file_instance name file_channel existing_target existing_canonical matched_target
   channel=$(_bus_channel) || return 1
   raw_target="${1:-${BUS_TMUX_TARGET:-}}"
-  tmux_target=$(_bus_canonical_target "$raw_target") || {
-    echo "unable to resolve tmux target: ${raw_target:-<current-pane>}" >&2
-    return 1
-  }
   instance_id="${BUS_INSTANCE_ID:-}"
   matched_target=''
+  if [ -n "$raw_target" ]; then
+    tmux_target=$(_bus_canonical_target "$raw_target") || {
+      echo "unable to resolve tmux target: ${raw_target:-<current-pane>}" >&2
+      return 1
+    }
+  else
+    tmux_target=''
+    [ -n "$instance_id" ] || {
+      echo 'Set BUS_TMUX_TARGET or BUS_INSTANCE_ID' >&2
+      return 1
+    }
+  fi
 
   mkdir -p "$AGENT_BUS_ROOT/agents"
   for file in "$AGENT_BUS_ROOT"/agents/*.json; do
@@ -194,6 +238,7 @@ bus_register() {
     fi
 
     if [ -n "$instance_id" ] && [ "$file_instance" = "$instance_id" ]; then
+      matched_target=1
       continue
     fi
     echo "agent $BUS_AGENT_NAME is already registered in channel $channel" >&2
@@ -216,39 +261,49 @@ bus_register() {
     mv "$tmp" "$AGENT_BUS_ROOT/agents/$instance_id.json"
 }
 
-bus_send() {
-  local recipient body channel from_instance match to_instance tmux_target dir ts id tmp
+bus_send_typed() {
+  local recipient body channel from_instance from_name match to_instance tmux_target message_type reply_to message_id
   recipient="$1"
-  shift
+  message_type="$2"
+  reply_to="$3"
+  shift 3
   body="$*"
-  [ -n "$recipient" ] || { echo 'usage: bus_send <agent_name> <message>' >&2; return 1; }
+  [ -n "$recipient" ] || { echo 'usage: bus_send_typed <agent_name> <type> <reply_to> <message>' >&2; return 1; }
+  [ -n "$message_type" ] || { echo 'message type is required' >&2; return 1; }
   [ -n "$body" ] || { echo 'message is required' >&2; return 1; }
   channel=$(_bus_channel) || return 1
   from_instance=$(_bus_instance_id) || return 1
+  from_name="${BUS_AGENT_NAME:-$from_instance}"
   match=$(_bus_find_recipient "$recipient" "$channel" deliver) || return 1
   to_instance=$(jq -r '.instance_id' "$match")
   tmux_target=$(jq -r '.tmux_target // empty' "$match")
-  dir="$AGENT_BUS_ROOT/inbox/$channel/$to_instance"
-  mkdir -p "$dir"
-  ts=$(date -u +%FT%TZ)
-  id="$(printf '%s-%s' "$ts" "$RANDOM" | tr -cd '[:alnum:]-')"
-  tmp=$(mktemp "$dir/.${id}.XXXXXX") || return 1
-  jq -n \
-    --arg id "$id" \
-    --arg ts "$ts" \
-    --arg from "$from_instance" \
-    --arg to "$to_instance" \
-    --arg body "$body" \
-    '{id:$id,ts:$ts,from:$from,to:$to,body:$body}' > "$tmp" || {
-      rm -f "$tmp"
-      return 1
-    }
-  mv "$tmp" "$dir/$id.json" || {
-    rm -f "$tmp"
-    return 1
-  }
-  echo "→ sent to $to_instance"
-  _bus_wake_target "$tmux_target" "run: bus read — then action the latest message from $from_instance"
+  message_id=$(_bus_write_message "$channel" "$from_instance" "$from_name" "$to_instance" "$recipient" "$body" "$message_type" "$reply_to") || return 1
+  echo "→ sent $message_type to $to_instance ($message_id)"
+  [ -z "$tmux_target" ] || _bus_wake_target "$tmux_target" "run: bus read — then action the latest message from $from_instance"
+}
+
+bus_send() {
+  local recipient
+  recipient="$1"
+  shift
+  bus_send_typed "$recipient" "message" "" "$@"
+}
+
+bus_send_message() {
+  local recipient
+  recipient="$1"
+  shift
+  bus_send_typed "$recipient" "request" "" "$@"
+}
+
+bus_reply_message() {
+  local request_id recipient
+  request_id="$1"
+  recipient="$2"
+  shift 2
+  [ -n "$request_id" ] || { echo 'usage: bus_reply_message <request_id> <recipient> <message>' >&2; return 1; }
+  [ -n "$recipient" ] || { echo 'usage: bus_reply_message <request_id> <recipient> <message>' >&2; return 1; }
+  bus_send_typed "$recipient" "reply" "$request_id" "$@"
 }
 
 bus_nudge() {
@@ -273,7 +328,7 @@ bus_read() {
   mkdir -p "$processed"
   for file in $(ls "$dir"/*.json 2>/dev/null | sort); do
     [ -f "$file" ] || continue
-    jq -r '"\(.ts) \(.from): \(.body)"' "$file"
+    jq -r '"\(.ts) [\(.type // "message")]\(.reply_to // "" | if . == "" then "" else " reply_to=" + . end) \(.from_name // .from): \(.body)"' "$file"
     mv "$file" "$processed/"
   done
 }

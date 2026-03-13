@@ -3,3 +3,4 @@ inbox/
 session.*
 proposals/
 *.tmp
+__pycache__/

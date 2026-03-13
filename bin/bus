@@ -3,6 +3,8 @@
 # Usage:
 #   bus use <agent_name> [tmux_target] [--channel Z]
 #   bus send <recipient> <message> [--agent X] [--target Y] [--channel Z]
+#   bus send-message <recipient> <message>
+#   bus reply-message <request_id> <recipient> <message>
 #   bus read  [--agent X] [--target Y] [--channel Z]
 #   bus register [tmux_target] [--agent X] [--target Y] [--channel Z]
 #   bus nudge <recipient>                # wake recipient without sending a message
@@ -11,6 +13,7 @@
 # Resolution order: flags > session.TMUX_PANE > session.default > env
 
 AGENT_BUS_ROOT="${AGENT_BUS_ROOT:-$HOME/.agent-bus}"
+BUS_CODE_ROOT="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 _session_file() {
   if [ -n "${TMUX_PANE:-}" ]; then
@@ -60,7 +63,7 @@ _write_session() {
 }
 
 # shellcheck source=/dev/null
-source "$AGENT_BUS_ROOT/bus.sh"
+source "$BUS_CODE_ROOT/bus.sh"
 
 cmd="${1:-}"; shift || true
 
@@ -107,6 +110,14 @@ case "$cmd" in
     _load_context "$@"
     bus_send "${_ARGS[0]}" "${_ARGS[@]:1}"
     ;;
+  send-message)
+    _load_context "$@"
+    bus_send_message "${_ARGS[0]}" "${_ARGS[@]:1}"
+    ;;
+  reply-message)
+    _load_context "$@"
+    bus_reply_message "${_ARGS[0]:-}" "${_ARGS[1]:-}" "${_ARGS[@]:2}"
+    ;;
   read)
     _load_context "$@"
     bus_read
@@ -124,7 +135,7 @@ case "$cmd" in
     bus_whoami
     ;;
   *)
-    echo "Usage: bus <use|send|read|register|nudge|whoami> ..." >&2
+    echo "Usage: bus <use|send|send-message|reply-message|read|register|nudge|whoami> ..." >&2
     exit 1
     ;;
 esac
