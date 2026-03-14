@@ -2,11 +2,11 @@
 # bus — agent bus CLI
 # Usage:
 #   bus use <agent_name> [tmux_target] [--channel Z]
-#   bus send <recipient> <message> [--agent X] [--target Y] [--channel Z]
+#   bus send <recipient> <message> [--agent X] [--target Y] [--channel Z] [--instance-id I] [--bus-root DIR]
 #   bus send-message <recipient> <message>
 #   bus reply-message <request_id> <recipient> <message>
-#   bus read  [--agent X] [--target Y] [--channel Z]
-#   bus register [tmux_target] [--agent X] [--target Y] [--channel Z]
+#   bus read  [--agent X] [--target Y] [--channel Z] [--instance-id I] [--bus-root DIR]
+#   bus register [tmux_target] [--agent X] [--target Y] [--channel Z] [--instance-id I] [--bus-root DIR]
 #   bus nudge <recipient>                # wake recipient without sending a message
 #   bus whoami                           # print current identity and routing info
 #
@@ -42,6 +42,20 @@ _load_session() {
   [ -f "$sf" ] && . "$sf"
 }
 
+_scan_bus_root() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --bus-root)
+        AGENT_BUS_ROOT="$2"
+        shift 2
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
+}
+
 _parse_flags() {
   _ARGS=()
   while [ $# -gt 0 ]; do
@@ -49,15 +63,18 @@ _parse_flags() {
       --agent)   BUS_AGENT_NAME="$2";   shift 2 ;;
       --target)  BUS_TMUX_TARGET="$2";  shift 2 ;;
       --channel) BUS_CHANNEL="$2";      shift 2 ;;
+      --instance-id) BUS_INSTANCE_ID="$2"; shift 2 ;;
+      --bus-root) AGENT_BUS_ROOT="$2"; shift 2 ;;
       *) _ARGS+=("$1"); shift ;;
     esac
   done
 }
 
 _load_context() {
+  _scan_bus_root "$@"
   _load_session
   _parse_flags "$@"
-  export BUS_AGENT_NAME BUS_TMUX_TARGET BUS_CHANNEL BUS_INSTANCE_ID BUS_SESSION_FILE
+  export AGENT_BUS_ROOT BUS_AGENT_NAME BUS_TMUX_TARGET BUS_CHANNEL BUS_INSTANCE_ID BUS_SESSION_FILE
 }
 
 _write_session() {

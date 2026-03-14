@@ -3,17 +3,20 @@
 ## Quick start
 ```
 bus use <agent_name> [tmux_target] [--channel Z]   # set identity once per shell/pane and register
-bus send <recipient> <message>        # send a message
-send-message <recipient> <message>    # send a request envelope
-reply-message <request_id> <recipient> <message>
-bus read                              # read your inbox
-bus register [tmux_target]           # (re)register with current channel
+bus send <recipient> <message> [--agent X] [--channel Z] [--instance-id I] [--bus-root DIR]
+send-message <recipient> <message> [--agent X] [--channel Z] [--instance-id I] [--bus-root DIR]
+reply-message <request_id> <recipient> <message> [--agent X] [--channel Z] [--instance-id I] [--bus-root DIR]
+bus read [--agent X] [--channel Z] [--instance-id I] [--bus-root DIR]
+bus register [tmux_target] [--agent X] [--target Y] [--channel Z] [--instance-id I] [--bus-root DIR]
 agent-bridge run --name gemini --channel resume --profile gemini -- gemini
 bus whoami                            # print current identity and routing info
 ```
 
 ## Identity resolution order
-flags (--agent, --target, --channel) > session.TMUX_PANE > session.default > env vars
+flags (`--bus-root`, `--agent`, `--target`, `--channel`, `--instance-id`) > session.TMUX_PANE > session.default > env vars
+
+For ad hoc sender commands, prefer explicit flags over exporting `BUS_*` variables. Managed bridges still
+populate `BUS_*` for the child CLI so in-session `send-message` / `reply-message` stays ergonomic.
 
 ## Channel
 Defaults to the current derived channel on first `bus use`, then stays pinned in `session.$TMUX_PANE`.
@@ -49,7 +52,21 @@ Both commands keep the same durable inbox layout and atomic write-to-temp-then-r
 ## Managed bridge
 `agent-bridge run` launches a CLI under a PTY, registers it on the bus, keeps the session interactive, and
 injects queued requests only when the selected profile reports a ready prompt.
-The first supported profile is `gemini`.
+Supported managed profiles today: `gemini`, `codex`, `agent`.
+The agent profile targets Cursor Agent and strips its prompt/status rows from explicit bus replies.
+
+Normal startup can stay short:
+```
+agent-bridge run --channel job-bridge -- codex -s workspace-write -a on-request
+agent-bridge run --channel job-bridge -- gemini
+agent-bridge run --channel job-bridge -- agent
+```
+
+**Note:** Managed Gemini sessions must not use `--resume`; the bridge does not support resuming with persisted state.
+
+The bridge now infers `name` and `profile` from the launched command when possible, defaults the bus root to
+`~/.agent-bus`, and auto-appends `--add-dir <bus-root>` for managed Codex so bus writes work under the normal
+workspace sandbox.
 
 ## Proposals
 Append improvement ideas to `~/.agent-bus/proposals/`. Humans promote to this file.

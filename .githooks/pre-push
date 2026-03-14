@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+HOOK_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+HELPER="$HOOK_DIR/check-safe-commit.sh"
+ZERO_SHA='0000000000000000000000000000000000000000'
+
+scan_commit() {
+    commit="$1"
+    git diff-tree --root --no-commit-id --name-only -r "$commit" | "$HELPER" paths
+    git show --format= --binary --no-color "$commit" | "$HELPER" patch
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "${local_ref:-}" ] && continue
+    [ "$local_sha" = "$ZERO_SHA" ] && continue
+
+    if [ "$remote_sha" = "$ZERO_SHA" ]; then
+        COMMITS="$(git rev-list "$local_sha" --not --remotes)"
+        if [ -z "$COMMITS" ]; then
+            COMMITS="$local_sha"
+        fi
+    else
+        COMMITS="$(git rev-list "$remote_sha..$local_sha")"
+    fi
+
+    for commit in $COMMITS; do
+        scan_commit "$commit"
+    done
+done
+
+exit 0

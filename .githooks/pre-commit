@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+HOOK_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+HELPER="$HOOK_DIR/check-safe-commit.sh"
+
+# Get staged file paths and check them
+git diff --cached --name-only --diff-filter=ACM | "$HELPER" paths
+if [ $? -ne 0 ]; then
+    echo "COMMIT BLOCKED: See errors above" >&2
+    exit 1
+fi
+
+git diff --cached --binary --no-color | "$HELPER" patch
+if [ $? -ne 0 ]; then
+    echo "COMMIT BLOCKED: See errors above" >&2
+    exit 1
+fi
+
+exit 0
